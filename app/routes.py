@@ -1,5 +1,6 @@
 """Routing for the AI-Powered Online Quiz application."""
 
+import json
 import time
 import uuid
 
@@ -8,6 +9,15 @@ from flask_login import current_user, login_required
 
 from app.ai import generate_quiz
 from app.database import get_db
+from app.quiz import (
+    DEFAULT_DIFFICULTY,
+    DEFAULT_QUESTION_COUNT,
+    DIFFICULTIES,
+    MAX_TOPIC_LENGTH,
+    QUESTION_COUNTS,
+    normalize_difficulty,
+    normalize_question_count,
+)
 
 main = Blueprint("main", __name__)
 
@@ -51,57 +61,104 @@ def _format_duration(total_seconds):
     return f"{minutes:02d}:{seconds:02d}"
 
 
+def _render_home(status=200, **context):
+    """Render the quiz setup form with its option lists."""
+    context.setdefault("topic", "")
+    context.setdefault("difficulty", DEFAULT_DIFFICULTY)
+    context.setdefault("question_count", DEFAULT_QUESTION_COUNT)
+    return render_template(
+        "index.html",
+        difficulties=DIFFICULTIES,
+        question_counts=QUESTION_COUNTS,
+        max_topic_length=MAX_TOPIC_LENGTH,
+        **context,
+    ), status
+
+
 @main.route("/")
 @login_required
 def home():
-    """Display the quiz generation form."""
-    return render_template("index.html")
+    """Display the quiz generation form.
+
+    Query parameters (topic, difficulty, count) prefill the form so the
+    dashboard and result pages can offer a one-click retry.
+    """
+    return _render_home(
+        topic=request.args.get("topic", "").strip()[:MAX_TOPIC_LENGTH],
+        difficulty=normalize_difficulty(request.args.get("difficulty"))
+        or DEFAULT_DIFFICULTY,
+        question_count=normalize_question_count(request.args.get("count")),
+    )
 
 
 @main.route("/generate", methods=["POST"])
 @login_required
 def generate():
-    """Generate a quiz from the submitted topic and difficulty."""
+    """Generate a quiz from the submitted topic, difficulty and length."""
     topic = request.form.get("topic", "").strip()
-    difficulty = request.form.get("difficulty", "")
+    raw_difficulty = request.form.get("difficulty", "")
+    difficulty = normalize_difficulty(raw_difficulty)
+    question_count = normalize_question_count(request.form.get("question_count"))
+    form_state = {
+        "topic": topic,
+        "difficulty": difficulty or DEFAULT_DIFFICULTY,
+        "question_count": question_count,
+    }
 
     if not topic:
-        return render_template(
-            "index.html",
+        return _render_home(
+            400,
             error="Topic is required. Please enter a topic and try again.",
-            topic=topic,
-            difficulty=difficulty or "Easy",
-        ), 400
+            **form_state,
+        )
+
+    if len(topic) > MAX_TOPIC_LENGTH:
+        return _render_home(
+            400,
+            error=f"Topic must be {MAX_TOPIC_LENGTH} characters or fewer.",
+            **form_state,
+        )
+
+    if difficulty is None:
+        return _render_home(
+            400,
+            error="Please choose Easy, Medium or Hard difficulty.",
+            **form_state,
+        )
 
     try:
-        quiz = generate_quiz(topic, difficulty)
-
-        if not quiz:
-            return render_template(
-                "index.html",
-                error="No questions were generated. Please try again.",
-                topic=topic,
-                difficulty=difficulty,
-            ), 500
+        quiz = generate_quiz(topic, difficulty, question_count)
     except Exception:
-        return render_template(
-            "index.html",
+        return _render_home(
+            500,
             error=(
                 "We were unable to generate the quiz right now. "
                 "Please check the Gemini API configuration and try again."
             ),
-            topic=topic,
-            difficulty=difficulty,
-        ), 500
+            **form_state,
+        )
+
+    if not quiz:
+        return _render_home(
+            500,
+            error="No questions were generated. Please try again.",
+            **form_state,
+        )
 
     quiz_id = uuid.uuid4().hex
-    session["quiz"] = {
-        "quiz_id": quiz_id,
-        "topic": topic,
-        "difficulty": difficulty,
-        "questions": quiz,
-        "started_at": time.time(),
-    }
+    started_at = time.time()
+    _save_active_quiz(
+        quiz_id,
+        {
+            "topic": topic,
+            "difficulty": difficulty,
+            "questions": quiz,
+            "question_count": question_count,
+            "started_at": started_at,
+        },
+    )
+    # Only the id lives in the signed cookie; the quiz itself is server-side.
+    session["quiz_id"] = quiz_id
 
     return render_template(
         "quiz.html",
@@ -109,15 +166,55 @@ def generate():
         topic=topic,
         difficulty=difficulty,
         quiz_id=quiz_id,
-        quiz_started_at=session["quiz"]["started_at"],
+        quiz_started_at=started_at,
     )
+
+
+def _save_active_quiz(quiz_id, quiz_data):
+    """Store the user's in-progress quiz, replacing any earlier one."""
+    conn = get_db()
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO active_quizzes (user_id, quiz_id, payload) "
+            "VALUES (?, ?, ?)",
+            (int(current_user.id), quiz_id, json.dumps(quiz_data)),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _pop_active_quiz(quiz_id):
+    """Return and delete the user's in-progress quiz if it matches quiz_id.
+
+    Deleting on read means a quiz can be scored only once, even if the
+    result form is resubmitted.
+    """
+    if not quiz_id:
+        return None
+    conn = get_db()
+    try:
+        row = conn.execute(
+            "SELECT payload FROM active_quizzes WHERE user_id = ? AND quiz_id = ?",
+            (int(current_user.id), quiz_id),
+        ).fetchone()
+        if row is None:
+            return None
+        conn.execute(
+            "DELETE FROM active_quizzes WHERE user_id = ?",
+            (int(current_user.id),),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return json.loads(row["payload"])
 
 
 @main.route("/result", methods=["POST"])
 @login_required
 def result():
     """Calculate the score, save the attempt, and display the result."""
-    quiz_data = session.get("quiz")
+    quiz_data = _pop_active_quiz(session.pop("quiz_id", None))
 
     if not quiz_data:
         return redirect(url_for("main.home"))
@@ -134,11 +231,17 @@ def result():
         except (TypeError, ValueError):
             user_answer = None
 
-        if user_answer == question["answer"]:
+        if user_answer is not None and not 0 <= user_answer < len(question["options"]):
+            user_answer = None
+
+        is_correct = user_answer == question["answer"]
+        if is_correct:
             score += 1
 
         results.append(
             {
+                "is_correct": is_correct,
+                "answered": user_answer is not None,
                 "question": question["question"],
                 "options": question["options"],
                 "user_answer_text": _format_answer(user_answer, question["options"]),
@@ -178,12 +281,11 @@ def result():
     finally:
         conn.close()
 
-    session.pop("quiz", None)
-
     return render_template(
         "result.html",
         topic=quiz_data["topic"],
         difficulty=quiz_data["difficulty"],
+        question_count=quiz_data.get("question_count", total),
         score=score,
         total=total,
         percentage=percentage,
@@ -193,17 +295,42 @@ def result():
     )
 
 
+def _topic_breakdown(attempts):
+    """Summarise attempts per topic, strongest topics first."""
+    topics = {}
+    for row in attempts:
+        entry = topics.setdefault(
+            row["topic"].strip().lower(),
+            {"topic": row["topic"], "attempts": 0, "total_pct": 0.0, "best": 0.0},
+        )
+        entry["attempts"] += 1
+        entry["total_pct"] += row["percentage"]
+        entry["best"] = max(entry["best"], row["percentage"])
+
+    breakdown = [
+        {
+            "topic": entry["topic"],
+            "attempts": entry["attempts"],
+            "average": round(entry["total_pct"] / entry["attempts"], 1),
+            "best": entry["best"],
+        }
+        for entry in topics.values()
+    ]
+    breakdown.sort(key=lambda item: (-item["average"], -item["attempts"]))
+    return breakdown
+
+
 @main.route("/dashboard")
 @login_required
 def dashboard():
-    """Display quiz history for the logged-in user."""
+    """Display quiz history and progress statistics for the logged-in user."""
     conn = get_db()
 
     try:
-        attempts = conn.execute(
+        rows = conn.execute(
             """
             SELECT topic, difficulty, score, total_questions,
-                   percentage, attempted_at
+                   percentage, attempted_at, duration_seconds
             FROM quiz_attempts
             WHERE user_id = ?
             ORDER BY id DESC
@@ -213,17 +340,36 @@ def dashboard():
     finally:
         conn.close()
 
+    attempts = [
+        {**dict(row), "duration_display": _format_duration(row["duration_seconds"])}
+        for row in rows
+    ]
     total_attempts = len(attempts)
+    percentages = [row["percentage"] for row in attempts]
 
     average_percentage = (
-        round(sum(row["percentage"] for row in attempts) / total_attempts, 1)
-        if total_attempts
-        else 0
+        round(sum(percentages) / total_attempts, 1) if total_attempts else 0
     )
+    best_percentage = max(percentages) if percentages else None
+    topic_breakdown = _topic_breakdown(attempts)
+
+    # Oldest-to-newest scores of the latest attempts, for the trend chart.
+    recent_trend = [
+        {
+            "percentage": row["percentage"],
+            "topic": row["topic"],
+            "difficulty": row["difficulty"],
+        }
+        for row in reversed(attempts[:12])
+    ]
 
     return render_template(
         "dashboard.html",
         attempts=attempts,
         total_attempts=total_attempts,
         average_percentage=average_percentage,
+        best_percentage=best_percentage,
+        topics_explored=len(topic_breakdown),
+        topic_breakdown=topic_breakdown[:6],
+        recent_trend=recent_trend,
     )

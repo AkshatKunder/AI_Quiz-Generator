@@ -10,7 +10,11 @@
     <p class="welcome-eyebrow">Welcome back</p>
     <h1 class="welcome-title">Ready to level up,<br>{{ current_user.username }}?</h1>
     <p class="welcome-desc">
-      Build DevOps confidence with AI-generated quizzes. Pick a topic, choose your difficulty, and start learning.
+      {% if total_attempts %}
+        You've taken {{ total_attempts }} quiz{{ 'zes' if total_attempts != 1 else '' }} across {{ topics_explored }} topic{{ 's' if topics_explored != 1 else '' }}{% if topic_breakdown %}. Your weakest area right now is <strong>{{ (topic_breakdown | last).topic }}</strong>.{% else %}.{% endif %}
+      {% else %}
+        Build DevOps confidence with AI-generated quizzes. Pick a topic, choose your difficulty, and start learning.
+      {% endif %}
     </p>
     <div class="welcome-actions">
       <a href="{{ url_for('main.home') }}" class="btn btn-white btn-lg">
@@ -62,18 +66,14 @@
   <div class="stat-card">
     <div class="stat-card-header">
       <span class="stat-card-label">Best Score</span>
-      <div class="stat-card-icon" style="background: #FEF3C7;">
-        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="#D97706" stroke-width="2">
+      <div class="stat-card-icon stat-card-icon-warning">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
           <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
         </svg>
       </div>
     </div>
     <div class="stat-card-value">
-      {% if attempts %}
-        {{ attempts | map(attribute='percentage') | list | max | round(1) }}%
-      {% else %}
-        -
-      {% endif %}
+      {{ best_percentage ~ '%' if best_percentage is not none else '-' }}
     </div>
     <div class="stat-card-sub">Personal best</div>
   </div>
@@ -89,16 +89,57 @@
       </div>
     </div>
     <div class="stat-card-value">
-      {% if attempts %}
-        {{ attempts | map(attribute='topic') | list | unique | list | length }}
-      {% else %}
-        0
-      {% endif %}
+      {{ topics_explored }}
     </div>
     <div class="stat-card-sub">Unique topics</div>
   </div>
 
 </div><!-- /stats-grid -->
+
+{% if attempts %}
+<!-- Progress: score trend + topic performance -->
+<div class="progress-grid">
+  <section class="card card-padded" aria-labelledby="trendTitle">
+    <div class="panel-header">
+      <h2 class="panel-title" id="trendTitle">Recent scores</h2>
+      <span class="panel-sub">Last {{ recent_trend | length }} attempt{{ 's' if recent_trend | length != 1 else '' }}, oldest first</span>
+    </div>
+    <div class="trend-chart" role="img"
+         aria-label="Recent scores: {% for p in recent_trend %}{{ p.percentage }}%{{ ', ' if not loop.last }}{% endfor %}">
+      <div class="trend-gridlines" aria-hidden="true"><span>100</span><span>50</span><span>0</span></div>
+      <div class="trend-bars">
+        {% for point in recent_trend %}
+        {% set band = 'high' if point.percentage >= 70 else ('mid' if point.percentage >= 40 else 'low') %}
+        <div class="trend-bar-slot" title="{{ point.topic }} ({{ point.difficulty }}): {{ point.percentage }}%">
+          <div class="trend-bar {{ band }}" data-pct="{{ point.percentage }}" style="height: 0%;"></div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+
+  <section class="card card-padded" aria-labelledby="topicPerfTitle">
+    <div class="panel-header">
+      <h2 class="panel-title" id="topicPerfTitle">Topic performance</h2>
+      <span class="panel-sub">Average score per topic</span>
+    </div>
+    <ul class="topic-perf-list">
+      {% for item in topic_breakdown %}
+      {% set band = 'high' if item.average >= 70 else ('mid' if item.average >= 40 else 'low') %}
+      <li class="topic-perf-item">
+        <div class="topic-perf-row">
+          <span class="topic-perf-name" title="{{ item.topic }}">{{ item.topic }}</span>
+          <span class="topic-perf-meta">{{ item.attempts }} attempt{{ 's' if item.attempts != 1 }} · <strong>{{ item.average }}%</strong></span>
+        </div>
+        <div class="perf-bar-track" aria-hidden="true">
+          <div class="perf-bar-fill {{ band }}" data-pct="{{ item.average }}" style="width: 0%;"></div>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+{% endif %}
 
 <!-- Quiz History -->
 <div class="history-section" id="history">
@@ -131,13 +172,15 @@
             <th scope="col">Difficulty</th>
             <th scope="col">Score</th>
             <th scope="col">Percentage</th>
+            <th scope="col">Time</th>
             <th scope="col">Date</th>
+            <th scope="col"><span class="visually-hidden">Actions</span></th>
           </tr>
         </thead>
         <tbody>
           {% for attempt in attempts %}
           <tr>
-            <td style="color:var(--text-muted); font-weight:600;">{{ loop.index }}</td>
+            <td class="cell-index">{{ loop.revindex }}</td>
             <td class="topic-badge">{{ attempt["topic"] }}</td>
             <td>
               {% set diff = attempt["difficulty"] %}
@@ -160,8 +203,13 @@
                 <span class="score-pill low">{{ pct }}%</span>
               {% endif %}
             </td>
-            <td style="color:var(--text-secondary); font-size:var(--text-xs);">
-              {{ attempt["attempted_at"] | replace("T", " ") | truncate(16, true, "") if attempt["attempted_at"] else "-" }}
+            <td class="cell-muted">{{ attempt["duration_display"] or "-" }}</td>
+            <td class="cell-muted">
+              {{ (attempt["attempted_at"] | string)[:16] | replace("T", " ") if attempt["attempted_at"] else "-" }}
+            </td>
+            <td>
+              <a class="row-action" href="{{ url_for('main.home', topic=attempt['topic'], difficulty=attempt['difficulty'], count=attempt['total_questions']) }}"
+                 title="Retry {{ attempt['topic'] }}">Retry</a>
             </td>
           </tr>
           {% endfor %}

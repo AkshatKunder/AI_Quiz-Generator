@@ -38,6 +38,7 @@
   --danger: #D92D20;
   --danger-soft: #FFF0EF;
   --warning: #B7791F;
+  --warning-soft: #FEF3C7;
 
   /* Spacing */
   --space-1: 4px;
@@ -46,6 +47,7 @@
   --space-4: 16px;
   --space-5: 20px;
   --space-6: 24px;
+  --space-7: 28px;
   --space-8: 32px;
   --space-10: 40px;
   --space-12: 48px;
@@ -110,6 +112,7 @@
   --danger: #FF7770;
   --danger-soft: #3C211F;
   --warning: #F2C66D;
+  --warning-soft: #3B3017;
 }
 
 /* ── Reset ────────────────────────────────────────────────── */
@@ -405,7 +408,7 @@ h3 { font-size: var(--text-xl); }
 .badge-primary { background: var(--brand-tint); color: var(--brand); }
 .badge-success { background: var(--success-soft); color: var(--success); }
 .badge-error   { background: var(--danger-soft);   color: var(--danger); }
-.badge-warning { background: #FEF3C7; color: var(--warning); }
+.badge-warning { background: var(--warning-soft); color: var(--warning); }
 
 /* ── Form Inputs ──────────────────────────────────────────── */
 .form-group {
@@ -613,6 +616,7 @@ h3 { font-size: var(--text-xl); }
 }
 
 .welcome-title {
+  color: #fff; /* beat the global h1 colour, which is dark in light mode */
   font-size: var(--text-3xl);
   font-weight: 800;
   letter-spacing: -.03em;
@@ -974,6 +978,8 @@ h3 { font-size: var(--text-xl); }
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  border: 0;
+  min-width: 0;
 }
 
 /* Option (radio answer) */
@@ -1347,7 +1353,7 @@ h3 { font-size: var(--text-xl); }
 }
 
 .score-pill.high   { background: var(--success-soft); color: var(--success); }
-.score-pill.mid    { background: #FEF3C7; color: var(--warning); }
+.score-pill.mid    { background: var(--warning-soft); color: var(--warning); }
 .score-pill.low    { background: var(--danger-soft);   color: var(--danger); }
 
 .topic-badge {
@@ -1501,6 +1507,271 @@ h3 { font-size: var(--text-xl); }
 @media (max-width: 320px) {
   .page, .page-home { padding: var(--space-4); }
   .auth-card { border-radius: var(--radius-md); }
+}
+
+/* ============================================================
+   Enhancements: question count, navigator, review filters,
+   dashboard progress panels
+   ============================================================ */
+
+/* ── Home: topic hint + question count ───────────────────── */
+.form-hint {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+.char-counter { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.char-counter.near-limit { color: var(--danger); font-weight: 600; }
+.form-control.is-invalid { border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
+
+.segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-1);
+  padding: var(--space-1);
+  background: var(--surface-soft-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  margin-top: var(--space-2);
+}
+.segmented input[type="radio"] { position: absolute; opacity: 0; pointer-events: none; }
+.segmented label {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  color: var(--text-secondary);
+  transition: background var(--transition), color var(--transition), box-shadow var(--transition);
+}
+.segmented label strong { font-size: var(--text-md); color: var(--text); font-variant-numeric: tabular-nums; }
+.segmented label span { font-size: var(--text-xs); color: var(--text-muted); }
+.segmented label:hover { background: var(--surface); }
+.segmented input:checked + label {
+  background: var(--surface);
+  box-shadow: var(--shadow-md), 0 0 0 1.5px var(--brand);
+}
+.segmented input:checked + label strong { color: var(--brand); }
+.segmented input:focus-visible + label,
+.difficulty-option input:focus-visible + .difficulty-label {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* ── Quiz: sticky header + question navigator ────────────── */
+.quiz-header-card {
+  position: sticky;
+  top: calc(var(--nav-height) + var(--space-3));
+  z-index: 5;
+  /* The first shadow paints page background into the gap above the
+     sticky card so scrolled questions don't peek through. */
+  box-shadow: 0 calc(-1 * var(--space-3) - 2px) 0 var(--page-bg), var(--shadow-md);
+}
+.question-card { scroll-margin-top: calc(var(--nav-height) + 200px); }
+
+.question-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: var(--space-4);
+}
+.question-nav-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  transition: all var(--transition);
+}
+.question-nav-dot:hover { border-color: var(--brand); color: var(--brand); }
+.question-nav-dot.answered { background: var(--brand); border-color: var(--brand); color: #fff; }
+.question-nav-dot.current { box-shadow: 0 0 0 3px var(--brand-tint); border-color: var(--brand); }
+.question-nav-dot:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.question-number {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+}
+.question-status {
+  display: none;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--success-soft);
+  color: var(--success);
+  letter-spacing: .04em;
+}
+.question-card.is-answered .question-status { display: inline-flex; }
+.question-card { transition: border-color var(--transition), box-shadow var(--transition); }
+.question-card.is-missing {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+
+/* ── Result: review filter ───────────────────────────────── */
+.review-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+.filter-chip {
+  padding: 6px 14px;
+  border-radius: var(--radius-full);
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  transition: all var(--transition);
+}
+.filter-chip:hover:not(:disabled) { border-color: var(--brand); color: var(--brand); }
+.filter-chip.active { background: var(--brand); border-color: var(--brand); color: #fff; }
+.filter-chip:disabled { opacity: .45; cursor: not-allowed; }
+.filter-chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.question-result.is-incorrect { border-left: 3px solid var(--danger); }
+.question-result.is-correct { border-left: 3px solid var(--success); }
+.result-bottom-actions {
+  display: flex;
+  gap: var(--space-3);
+  margin-top: var(--space-8);
+  flex-wrap: wrap;
+}
+
+/* ── Dashboard: progress panels ──────────────────────────── */
+.stat-card-icon-warning { background: var(--warning-soft); color: var(--warning); }
+
+.progress-grid {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: var(--space-5);
+  margin-bottom: var(--space-8);
+}
+.panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-5);
+}
+.panel-title { font-size: var(--text-md); font-weight: 700; }
+.panel-sub { font-size: var(--text-xs); color: var(--text-muted); }
+
+.trend-chart {
+  position: relative;
+  height: 180px;
+  padding-left: 30px;
+}
+.trend-gridlines {
+  position: absolute;
+  inset: 0 0 0 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.trend-gridlines span {
+  position: relative;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.trend-gridlines span::after {
+  content: "";
+  position: absolute;
+  left: 30px;
+  right: 0;
+  top: 50%;
+  border-top: 1px dashed var(--border);
+}
+.trend-bars {
+  position: relative;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.trend-bar-slot {
+  flex: 1;
+  max-width: 44px;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+}
+.trend-bar {
+  width: 100%;
+  border-radius: 6px 6px 2px 2px;
+  transition: height .6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.trend-bar.high, .perf-bar-fill.high { background: var(--success); }
+.trend-bar.mid,  .perf-bar-fill.mid  { background: var(--warning); }
+.trend-bar.low,  .perf-bar-fill.low  { background: var(--danger); }
+.trend-bar-slot:hover .trend-bar { filter: brightness(1.1); }
+
+.topic-perf-list { display: flex; flex-direction: column; gap: var(--space-4); }
+.topic-perf-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: 6px;
+  font-size: var(--text-sm);
+}
+.topic-perf-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.topic-perf-meta { color: var(--text-muted); white-space: nowrap; font-size: var(--text-xs); }
+.topic-perf-meta strong { color: var(--text); font-size: var(--text-sm); }
+.perf-bar-track {
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--surface-soft);
+  overflow: hidden;
+}
+.perf-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  transition: width .7s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cell-index { color: var(--text-muted); font-weight: 600; font-variant-numeric: tabular-nums; }
+.cell-muted { color: var(--text-secondary); font-size: var(--text-xs); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.row-action {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--brand);
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+  transition: all var(--transition);
+}
+.row-action:hover { border-color: var(--brand); background: var(--brand-tint); }
+
+@media (max-width: 900px) {
+  .progress-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 700px) {
+  .quiz-header-card { position: static; }
+  .segmented label { flex-direction: column; align-items: center; gap: 0; }
+  .form-hint { flex-direction: column; gap: 2px; }
 }
 
 /* ── Visually hidden (screen-reader only) ─────────────────── */

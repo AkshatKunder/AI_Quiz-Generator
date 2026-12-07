@@ -6,7 +6,10 @@ QuizGenius is an interactive Flask web application for generating, taking, and r
 
 ### Key features
 
-- **AI-generated quizzes**: Generate quiz questions on any topic and difficulty using the Gemini API.
+- **AI-generated quizzes**: Generate 5, 10 or 15 questions on any topic and difficulty using the Gemini API.
+- **Guided quiz flow**: A sticky question navigator shows which questions are answered and jumps to any of them; unanswered questions are highlighted before submit.
+- **Answer review**: Filter the review to incorrect or correct answers, and retry the same topic in one click.
+- **Progress dashboard**: Recent-score trend chart, per-topic average scores (weakest topic called out), time taken per attempt and one-click retry.
 - **User authentication**: Register, log in, and manage your own quiz sessions securely.
 - **Quiz history**: View past attempts, scores, and durations on your personal dashboard.
 - **Responsive UI**: Works on desktop and mobile devices.
@@ -52,6 +55,7 @@ QuizGenius is an interactive Flask web application for generating, taking, and r
    Edit `.env` and set:
    - `GEMINI_API_KEY` — your Gemini API key (get one at https://aistudio.google.com/apikey)
    - `FLASK_SECRET_KEY` — a random secret for Flask sessions (change in production)
+   - `QUIZ_DB_PATH` *(optional)* — where to keep the SQLite database; defaults to `quiz_app.db` in the project root. Point it at a mounted volume in Docker so history survives redeploys.
 
 5. **Start the application**
 
@@ -89,7 +93,7 @@ app/              # Python application code
 ├── ai.py         # AI quiz generation (Gemini)
 ├── auth.py       # Authentication blueprint (login/register)
 ├── database.py   # SQLite database helpers
-├── quiz.py       # Quiz constants
+├── quiz.py       # Quiz constants and input validation (difficulties, question counts)
 └── routes.py     # URL routes (home, generate, result, dashboard)
 
 templates/        # HTML templates

@@ -2,7 +2,9 @@ import sqlite3
 import os
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATABASE = os.path.join(BASE_DIR, "..", "quiz_app.db")
+# QUIZ_DB_PATH lets Docker or a demo run keep the database elsewhere
+# (for example on a mounted volume so history survives redeploys).
+DATABASE = os.getenv("QUIZ_DB_PATH") or os.path.join(BASE_DIR, "..", "quiz_app.db")
 
 
 def get_db():
@@ -34,6 +36,19 @@ def init_db():
             total_questions INTEGER NOT NULL,
             percentage REAL NOT NULL,
             attempted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (user_id) REFERENCES users(id)
+        )
+    """)
+
+    # The quiz a user is currently taking. Kept server-side because a
+    # 10-15 question quiz with explanations is too large for the 4 KB
+    # session cookie. One row per user: starting a new quiz replaces it.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS active_quizzes (
+            user_id INTEGER PRIMARY KEY,
+            quiz_id TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (user_id) REFERENCES users(id)
         )
     """)

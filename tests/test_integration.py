@@ -98,7 +98,7 @@ def test_quiz_submission_persists_attempt_and_dashboard_retrieves_it(
         data={"topic": "Docker", "difficulty": "Medium"},
     )
     assert generated.status_code == 200
-    mock_generate_quiz.assert_called_once_with("Docker", "Medium")
+    mock_generate_quiz.assert_called_once_with("Docker", "Medium", 5)
 
     submitted = integration_client.post(
         "/result",

@@ -33,6 +33,13 @@
     <div class="progress-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressBar" aria-label="Quiz completion progress">
       <div class="progress-bar-fill" id="progressFill" style="width: 0%;"></div>
     </div>
+    <!-- Question navigator: jump to a question; filled dots are answered -->
+    <nav class="question-nav" aria-label="Jump to question">
+      {% for question in quiz %}
+      <a class="question-nav-dot" href="#question-{{ loop.index0 }}" data-index="{{ loop.index0 }}"
+         aria-label="Question {{ loop.index }}, not answered">{{ loop.index }}</a>
+      {% endfor %}
+    </nav>
   </div>
 
   <!-- Quiz form -->
@@ -43,7 +50,10 @@
       {% set question_index = loop.index0 %}
       <div class="question-card" id="question-{{ question_index }}">
 
-        <div class="question-number">Question {{ loop.index }} of {{ quiz | length }}</div>
+        <div class="question-number">
+          <span>Question {{ loop.index }} of {{ quiz | length }}</span>
+          <span class="question-status" aria-hidden="true">Answered</span>
+        </div>
         <h2 class="question-text">{{ question.question }}</h2>
 
         <fieldset class="options-list" aria-label="Answer options for question {{ loop.index }}">
@@ -196,18 +206,26 @@
   }());
 </script>
 <script>
-  // Progress bar: update as user selects answers
+  // Progress bar + question navigator: update as user selects answers
   (function () {
     const total = {{ quiz | length }};
     const fill  = document.getElementById('progressFill');
     const bar   = document.getElementById('progressBar');
     const label = document.getElementById('progressLabel');
+    const dots  = document.querySelectorAll('.question-nav-dot');
 
     function updateProgress() {
       let answered = 0;
       for (let i = 0; i < total; i++) {
         const inputs = document.querySelectorAll('input[name="question_' + i + '"]');
-        if (Array.from(inputs).some(function(r){ return r.checked; })) answered++;
+        const done = Array.from(inputs).some(function(r){ return r.checked; });
+        if (done) answered++;
+        const card = document.getElementById('question-' + i);
+        if (card) card.classList.toggle('is-answered', done);
+        if (dots[i]) {
+          dots[i].classList.toggle('answered', done);
+          dots[i].setAttribute('aria-label', 'Question ' + (i + 1) + (done ? ', answered' : ', not answered'));
+        }
       }
       const pct = Math.round((answered / total) * 100);
       fill.style.width = pct + '%';
@@ -221,6 +239,20 @@
       form.querySelectorAll('input').forEach(function(r) {
         r.addEventListener('change', updateProgress);
       });
+    }
+    // Restore state when the browser keeps answers (back/forward, reload).
+    updateProgress();
+
+    // Highlight the question currently in view.
+    if ('IntersectionObserver' in window) {
+      const observer = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          if (!entry.isIntersecting) return;
+          const idx = parseInt(entry.target.id.replace('question-', ''), 10);
+          dots.forEach(function (d, i) { d.classList.toggle('current', i === idx); });
+        });
+      }, { rootMargin: '-45% 0px -45% 0px' });
+      document.querySelectorAll('.question-card').forEach(function (c) { observer.observe(c); });
     }
   }());
 </script>

@@ -7,7 +7,7 @@
   <div class="loading-overlay" id="loadingOverlay" role="status" aria-live="polite">
     <div class="spinner spinner-dark" style="width:40px;height:40px;border-width:4px;" aria-hidden="true"></div>
     <div class="loading-text">Generating your quiz...</div>
-    <div class="loading-sub">Our AI is crafting personalised questions. This takes a few seconds.</div>
+    <div class="loading-sub" id="loadingSub">Our AI is crafting personalised questions. This takes a few seconds.</div>
   </div>
 
   <section class="home-hero" aria-labelledby="homeTitle">
@@ -41,11 +41,16 @@
           class="form-control"
           placeholder="e.g. CI/CD pipelines, Docker, Kubernetes"
           required
-          maxlength="120"
+          maxlength="{{ max_topic_length | default(120) }}"
           autocomplete="off"
           autofocus
           value="{{ topic | default('') }}"
+          aria-describedby="topicHelp"
         >
+        <div class="form-hint" id="topicHelp">
+          <span>Be specific for sharper questions, e.g. "Docker multi-stage builds".</span>
+          <span class="char-counter" id="topicCounter" aria-live="polite"></span>
+        </div>
         <div class="topic-chips" aria-label="Topic examples">
           <button type="button" class="topic-chip" data-topic="DevOps Fundamentals">DevOps Fundamentals</button>
           <button type="button" class="topic-chip" data-topic="Git and Version Control">Git &amp; Version Control</button>
@@ -59,32 +64,30 @@
       <div class="form-group">
         <span class="form-label" id="difficultyLabel">Difficulty level</span>
         <div class="difficulty-grid" role="radiogroup" aria-labelledby="difficultyLabel">
+          {% set hints = {"Easy": "Core concepts", "Medium": "Applied knowledge", "Hard": "Expert level"} %}
+          {% for level in difficulties | default(["Easy", "Medium", "Hard"]) %}
           <div class="difficulty-option">
-            <input type="radio" name="difficulty" id="diff-easy" value="Easy" {% if difficulty | default('Easy') == 'Easy' %}checked{% endif %}>
-            <label class="difficulty-label" for="diff-easy">
-              <span class="difficulty-marker">01</span>
-              <span class="difficulty-name">Easy</span>
-              <span class="difficulty-hint">Core concepts</span>
+            <input type="radio" name="difficulty" id="diff-{{ level | lower }}" value="{{ level }}" {% if difficulty | default('Easy') == level %}checked{% endif %}>
+            <label class="difficulty-label" for="diff-{{ level | lower }}">
+              <span class="difficulty-marker">0{{ loop.index }}</span>
+              <span class="difficulty-name">{{ level }}</span>
+              <span class="difficulty-hint">{{ hints[level] }}</span>
             </label>
           </div>
+          {% endfor %}
+        </div>
+      </div>
 
-          <div class="difficulty-option">
-            <input type="radio" name="difficulty" id="diff-medium" value="Medium" {% if difficulty | default('Easy') == 'Medium' %}checked{% endif %}>
-            <label class="difficulty-label" for="diff-medium">
-              <span class="difficulty-marker">02</span>
-              <span class="difficulty-name">Medium</span>
-              <span class="difficulty-hint">Applied knowledge</span>
-            </label>
-          </div>
-
-          <div class="difficulty-option">
-            <input type="radio" name="difficulty" id="diff-hard" value="Hard" {% if difficulty | default('Easy') == 'Hard' %}checked{% endif %}>
-            <label class="difficulty-label" for="diff-hard">
-              <span class="difficulty-marker">03</span>
-              <span class="difficulty-name">Hard</span>
-              <span class="difficulty-hint">Expert level</span>
-            </label>
-          </div>
+      <div class="form-group">
+        <span class="form-label" id="countLabel">Number of questions</span>
+        <div class="segmented" role="radiogroup" aria-labelledby="countLabel">
+          {% for count in question_counts | default([5, 10, 15]) %}
+          <input type="radio" name="question_count" id="count-{{ count }}" value="{{ count }}" {% if question_count | default(5) == count %}checked{% endif %}>
+          <label for="count-{{ count }}">
+            <strong>{{ count }}</strong>
+            <span>~{{ (count * 0.6) | round | int }} min</span>
+          </label>
+          {% endfor %}
         </div>
       </div>
 
