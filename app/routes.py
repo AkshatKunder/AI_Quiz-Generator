@@ -4,10 +4,18 @@ import json
 import time
 import uuid
 
-from flask import Blueprint, redirect, render_template, request, session, url_for
+from flask import (
+    Blueprint,
+    current_app,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 from flask_login import current_user, login_required
 
-from app.ai import generate_quiz
+from app.ai import GeminiBusyError, generate_quiz
 from app.database import get_db
 from app.quiz import (
     DEFAULT_DIFFICULTY,
@@ -128,7 +136,20 @@ def generate():
 
     try:
         quiz = generate_quiz(topic, difficulty, question_count)
+    except GeminiBusyError:
+        current_app.logger.warning("Gemini busy after retries for topic %r", topic)
+        return _render_home(
+            503,
+            error=(
+                "Gemini is very busy right now, so we couldn't create your quiz. "
+                "Please wait a few seconds and try again."
+            ),
+            **form_state,
+        )
     except Exception:
+        # Keep the user-facing message generic, but record the real cause
+        # (bad API key, quota, model error) in the server logs.
+        current_app.logger.exception("Quiz generation failed for topic %r", topic)
         return _render_home(
             500,
             error=(
@@ -174,8 +195,13 @@ def _save_active_quiz(quiz_id, quiz_data):
     """Store the user's in-progress quiz, replacing any earlier one."""
     conn = get_db()
     try:
+        # Delete-then-insert works the same on SQLite and PostgreSQL.
         conn.execute(
-            "INSERT OR REPLACE INTO active_quizzes (user_id, quiz_id, payload) "
+            "DELETE FROM active_quizzes WHERE user_id = ?",
+            (int(current_user.id),),
+        )
+        conn.execute(
+            "INSERT INTO active_quizzes (user_id, quiz_id, payload) "
             "VALUES (?, ?, ?)",
             (int(current_user.id), quiz_id, json.dumps(quiz_data)),
         )

@@ -1,0 +1,99 @@
+{# Shared pieces for the login and register pages. #}
+
+{% macro aside() %}
+<aside class="auth-aside" aria-label="About QuizGenius">
+  <div class="auth-aside-brand">
+    <span class="auth-logo" aria-hidden="true">
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="white" stroke-width="2">
+        <path d="M12 3 20 7v5c0 5.2-3.2 8.6-8 10-4.8-1.4-8-4.8-8-10V7l8-4Z"/>
+        <path d="m12 8 1.2 2.5 2.8.4-2 2 .5 2.8L12 14.4l-2.5 1.3.5-2.8-2-2 2.8-.4L12 8Z"/>
+      </svg>
+    </span>
+    QuizGenius
+  </div>
+
+  <h2 class="auth-aside-title">Practice DevOps with quizzes written for you by AI.</h2>
+  <p class="auth-aside-lead">Pick any topic, choose a difficulty, and get instant feedback with an explanation for every answer.</p>
+
+  <ul class="auth-features">
+    <li>
+      <span class="auth-feature-icon" aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+      </span>
+      <span><strong>Any topic, in seconds</strong>5, 10 or 15 questions generated with Gemini.</span>
+    </li>
+    <li>
+      <span class="auth-feature-icon" aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+      </span>
+      <span><strong>Learn from mistakes</strong>Every answer comes with a short explanation.</span>
+    </li>
+    <li>
+      <span class="auth-feature-icon" aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+      </span>
+      <span><strong>Track your progress</strong>Score trends and your weakest topics at a glance.</span>
+    </li>
+  </ul>
+
+  <div class="auth-sample" aria-hidden="true">
+    <div class="auth-sample-head"><span>Docker · Medium</span><span>Q3 of 10</span></div>
+    <div class="auth-sample-q">Which instruction keeps a Docker image small by discarding build tools?</div>
+    <div class="auth-sample-opt">Multi-stage builds <span class="auth-sample-tick">✓</span></div>
+  </div>
+</aside>
+{% endmacro %}
+
+
+{% macro flashes() %}
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% if messages %}
+    <div class="flash-container" role="alert">
+      {% for category, message in messages %}
+        <div class="flash {{ category }}">
+          {% if category == 'error' %}
+            <svg class="flash-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+            </svg>
+          {% else %}
+            <svg class="flash-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>
+            </svg>
+          {% endif %}
+          {{ message }}
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+{% endwith %}
+{% endmacro %}
+
+
+{% macro password_field(id, label, autocomplete, placeholder, hint_id=none, minlength=none, autofocus=false) %}
+<div class="form-group">
+  <label class="form-label" for="{{ id }}">{{ label }}</label>
+  <div class="input-icon-wrap">
+    <svg class="input-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+    </svg>
+    <input id="{{ id }}" name="password" type="password" class="form-control has-icon has-action"
+           placeholder="{{ placeholder }}" required autocomplete="{{ autocomplete }}"
+           {% if minlength %}minlength="{{ minlength }}"{% endif %}
+           {% if autofocus %}autofocus{% endif %}
+           aria-describedby="{{ id }}-caps{% if hint_id %} {{ hint_id }}{% endif %}"
+           data-password-input>
+    <button type="button" class="input-action" data-toggle-password="{{ id }}"
+            aria-label="Show password" aria-pressed="false" title="Show password">
+      <svg class="eye-open" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
+      </svg>
+      <svg class="eye-closed" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/>
+        <line x1="1" y1="1" x2="23" y2="23"/>
+      </svg>
+    </button>
+  </div>
+  <div class="caps-warning" id="{{ id }}-caps" aria-live="polite"></div>
+  {{ caller() if caller }}
+</div>
+{% endmacro %}

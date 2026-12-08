@@ -182,3 +182,81 @@ function growBars(selector, property) {
 
 growBars('.perf-bar-fill[data-pct]', 'width');
 growBars('.trend-bar[data-pct]', 'height');
+
+// ── Auth forms: show/hide password, Caps Lock hint, strength, loading ──
+document.querySelectorAll('[data-toggle-password]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const input = document.getElementById(btn.dataset.togglePassword);
+    if (!input) return;
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+    btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    btn.title = show ? 'Hide password' : 'Show password';
+    input.focus();
+  });
+});
+
+document.querySelectorAll('[data-password-input]').forEach(input => {
+  const warn = document.getElementById(input.id + '-caps');
+  const check = e => {
+    if (!warn || typeof e.getModifierState !== 'function') return;
+    warn.textContent = e.getModifierState('CapsLock') ? 'Caps Lock is on.' : '';
+  };
+  input.addEventListener('keydown', check);
+  input.addEventListener('keyup', check);
+  input.addEventListener('blur', () => { if (warn) warn.textContent = ''; });
+});
+
+function passwordStrength(value) {
+  if (!value) return 0;
+  if (value.length < 8) return 1;
+  let variety = 0;
+  if (/[a-z]/.test(value)) variety++;
+  if (/[A-Z]/.test(value)) variety++;
+  if (/\d/.test(value)) variety++;
+  if (/[^A-Za-z0-9]/.test(value)) variety++;
+  if (value.length >= 12 && variety >= 3) return 4;
+  if (variety >= 3) return 3;
+  return 2;
+}
+
+document.querySelectorAll('[data-strength-for]').forEach(meter => {
+  const input = document.getElementById(meter.dataset.strengthFor);
+  const label = document.getElementById(input ? input.getAttribute('aria-describedby').split(' ').pop() : '');
+  const texts = [
+    'Use at least 8 characters.',
+    'Too short: use at least 8 characters.',
+    'Okay. Mixing upper case, numbers or symbols makes it stronger.',
+    'Good password.',
+    'Strong password.',
+  ];
+  if (!input) return;
+  const update = () => {
+    const level = passwordStrength(input.value);
+    meter.dataset.level = String(level);
+    if (label) label.textContent = texts[level];
+  };
+  input.addEventListener('input', update);
+  update();
+});
+
+document.querySelectorAll('[data-auth-form]').forEach(form => {
+  form.addEventListener('submit', e => {
+    // Light client-side check; the server validates again.
+    const missing = Array.from(form.querySelectorAll('input[required]')).find(i => !i.value.trim());
+    if (missing) {
+      e.preventDefault();
+      missing.classList.add('is-invalid');
+      missing.focus();
+      return;
+    }
+    const btn = form.querySelector('button[type="submit"]');
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner"></span> ' + (btn.dataset.loadingText || 'Please wait...');
+    }
+  });
+  form.querySelectorAll('input').forEach(i =>
+    i.addEventListener('input', () => i.classList.remove('is-invalid')));
+});

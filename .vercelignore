@@ -1,0 +1,32 @@
+# Secrets and local data: never upload
+.env
+.env.*
+**/.env
+**/.env.*
+quiz_app.db
+*.db
+
+# Local tooling and build output
+.git
+.venv
+venv
+env
+__pycache__
+*.py[cod]
+.pytest_cache
+.scannerwork
+.vscode
+.idea
+
+# Large or CI-only artefacts not needed at runtime
+quizgenius-image.tar
+trivy-report.json
+report_render
+QuizGenius_CICD_Project_Report.docx
+docs
+quality
+tests
+Jenkinsfile
+Dockerfile
+.dockerignore
+sonar-project.properties

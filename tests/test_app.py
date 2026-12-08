@@ -703,3 +703,165 @@ def test_dashboard_shows_topic_performance_and_duration(mock_generate_quiz, clie
     assert "02:05" in html
     assert "40.0%" in html
     assert "/?topic=Terraform&amp;difficulty=Medium&amp;count=5" in html
+
+
+# ── Login / register page behaviour ───────────────────────────────────
+
+
+def _register(client, username="bob", email="bob@example.com", password="Password123"):
+    return client.post(
+        "/register",
+        data={"username": username, "email": email, "password": password},
+    )
+
+
+def test_failed_login_keeps_email_but_not_password(anonymous_client):
+    _register(anonymous_client)
+
+    response = anonymous_client.post(
+        "/login",
+        data={"email": "bob@example.com", "password": "WrongPassword"},
+    )
+
+    html = response.data.decode("utf-8")
+    assert 'value="bob@example.com"' in html
+    assert "WrongPassword" not in html
+
+
+def test_remember_me_sets_persistent_cookie(anonymous_client):
+    _register(anonymous_client)
+
+    response = anonymous_client.post(
+        "/login",
+        data={"email": "bob@example.com", "password": "Password123", "remember": "on"},
+    )
+
+    cookies = response.headers.getlist("Set-Cookie")
+    assert any(c.startswith("remember_token=") for c in cookies)
+
+
+def test_login_without_remember_me_sets_no_persistent_cookie(anonymous_client):
+    _register(anonymous_client)
+
+    response = anonymous_client.post(
+        "/login",
+        data={"email": "bob@example.com", "password": "Password123"},
+    )
+
+    cookies = response.headers.getlist("Set-Cookie")
+    assert not any(c.startswith("remember_token=") for c in cookies)
+
+
+def test_login_returns_to_requested_page(anonymous_client):
+    _register(anonymous_client)
+
+    response = anonymous_client.post(
+        "/login?next=/dashboard",
+        data={"email": "bob@example.com", "password": "Password123"},
+    )
+
+    assert response.status_code == 302
+    assert response.location.endswith("/dashboard")
+
+
+@pytest.mark.parametrize(
+    "next_url", ["https://evil.example/", "//evil.example/", r"/\evil.example"]
+)
+def test_login_ignores_external_next_url(anonymous_client, next_url):
+    _register(anonymous_client)
+
+    response = anonymous_client.post(
+        "/login",
+        query_string={"next": next_url},
+        data={"email": "bob@example.com", "password": "Password123"},
+    )
+
+    assert response.status_code == 302
+    assert "evil.example" not in response.location
+
+
+def test_register_keeps_typed_values_on_error(anonymous_client):
+    response = _register(anonymous_client, username="carol", email="carol@example.com", password="short")
+
+    html = response.data.decode("utf-8")
+    assert "at least 8 characters" in html
+    assert 'value="carol"' in html
+    assert 'value="carol@example.com"' in html
+
+
+def test_register_rejects_invalid_email(anonymous_client):
+    response = _register(anonymous_client, email="not-an-email")
+
+    assert b"valid email address" in response.data
+
+
+def test_logged_out_navbar_hides_app_links(anonymous_client):
+    html = anonymous_client.get("/login").data.decode("utf-8")
+
+    assert "My Dashboard" not in html
+    assert "Keep me signed in" in html
+
+
+# ── Gemini retry behaviour ────────────────────────────────────────────
+
+from google.genai import errors as genai_errors  # noqa: E402
+
+import app.ai as ai  # noqa: E402
+
+
+class _FakeModels:
+    def __init__(self, outcomes):
+        self.outcomes = list(outcomes)
+        self.calls = 0
+
+    def generate_content(self, **kwargs):
+        self.calls += 1
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+class _FakeClient:
+    def __init__(self, outcomes):
+        self.models = _FakeModels(outcomes)
+
+
+def _busy():
+    return genai_errors.ServerError(503, {"error": {"code": 503, "message": "busy"}})
+
+
+def test_gemini_busy_is_retried_then_succeeds(monkeypatch):
+    client = _FakeClient([_busy(), "ok-response"])
+    monkeypatch.setattr(ai, "_get_client", lambda: client)
+
+    result = ai._generate_with_retry("prompt", sleep=lambda s: None)
+
+    assert result == "ok-response"
+    assert client.models.calls == 2
+
+
+def test_gemini_busy_after_all_retries_raises_busy_error(monkeypatch):
+    client = _FakeClient([_busy(), _busy(), _busy()])
+    monkeypatch.setattr(ai, "_get_client", lambda: client)
+
+    with pytest.raises(ai.GeminiBusyError):
+        ai._generate_with_retry("prompt", sleep=lambda s: None)
+    assert client.models.calls == 3
+
+
+def test_gemini_auth_error_is_not_retried(monkeypatch):
+    client = _FakeClient([genai_errors.ClientError(403, {"error": {"code": 403, "message": "bad key"}})])
+    monkeypatch.setattr(ai, "_get_client", lambda: client)
+
+    with pytest.raises(genai_errors.ClientError):
+        ai._generate_with_retry("prompt", sleep=lambda s: None)
+    assert client.models.calls == 1
+
+
+@patch("app.routes.generate_quiz", side_effect=ai.GeminiBusyError("busy"))
+def test_generate_shows_friendly_message_when_gemini_busy(mock_generate_quiz, client):
+    response = client.post("/generate", data={"topic": "Git", "difficulty": "Easy"})
+
+    assert response.status_code == 503
+    assert b"Gemini is very busy right now" in response.data

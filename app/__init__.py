@@ -18,10 +18,27 @@ app = Flask(
     static_folder=os.path.join(_PROJECT_ROOT, "static"),
 )
 
-app.secret_key = os.getenv(
-    "FLASK_SECRET_KEY",
-    "dev-secret-key-local-use-only",
+# `or` (not a getenv default) so an empty FLASK_SECRET_KEY, e.g. one saved
+# blank in a hosting dashboard, also falls back instead of disabling sessions.
+app.secret_key = (
+    os.getenv("FLASK_SECRET_KEY", "").strip() or "dev-secret-key-local-use-only"
 )
+
+if os.getenv("VERCEL"):
+    from werkzeug.middleware.proxy_fix import ProxyFix
+
+    # Vercel terminates HTTPS in front of the app; trust its forwarded
+    # headers so redirects and generated URLs use https and the real host.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+    app.config.update(
+        SESSION_COOKIE_SECURE=True,
+        REMEMBER_COOKIE_SECURE=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+    )
+    if app.secret_key == "dev-secret-key-local-use-only":
+        app.logger.warning(
+            "FLASK_SECRET_KEY is not set: sessions use an insecure default key."
+        )
 
 login_manager = LoginManager()
 login_manager.login_view = "auth.login"

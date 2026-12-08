@@ -34,3 +34,6 @@ quizgenius-image.tar
 
 # Local database (contains user accounts and quiz history)
 quiz_app.db
+
+.vercel
+.env*
