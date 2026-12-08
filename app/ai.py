@@ -1,8 +1,10 @@
 """Gemini quiz generation service using google-genai."""
 from google import genai
+from google.genai import errors as genai_errors
 from dotenv import load_dotenv
 import json
 import os
+import time
 
 # Load environment variables from .env
 load_dotenv()
@@ -11,6 +13,16 @@ load_dotenv()
 MODEL = "gemini-3.5-flash-lite"
 
 _CLIENT = None
+
+#: Status codes that mean "Gemini is busy, try again shortly".
+_RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+#: Waits (seconds) before each retry. Kept short to stay well inside
+#: serverless request time limits.
+_RETRY_DELAYS = (1.5, 3.0)
+
+
+class GeminiBusyError(RuntimeError):
+    """Gemini stayed overloaded or rate-limited after retrying."""
 
 
 def _get_client():
@@ -58,12 +70,7 @@ def generate_quiz(topic, difficulty, number_of_questions=5):
         "]"
     )
 
-    # Call the Gemini API
-    response = _get_client().models.generate_content(
-        model=MODEL,
-        contents=prompt,
-        config={"response_mime_type": "application/json"},
-    )
+    response = _generate_with_retry(prompt)
 
     raw_text = response.candidates[0].content.parts[0].text.strip()
 
@@ -80,6 +87,26 @@ def generate_quiz(topic, difficulty, number_of_questions=5):
 
     # Validate the generated quiz
     return _validate_quiz(questions, number_of_questions)
+
+
+def _generate_with_retry(prompt, sleep=time.sleep):
+    """Call Gemini, retrying briefly when it is overloaded or rate-limited."""
+    attempts = len(_RETRY_DELAYS) + 1
+    for attempt in range(attempts):
+        try:
+            return _get_client().models.generate_content(
+                model=MODEL,
+                contents=prompt,
+                config={"response_mime_type": "application/json"},
+            )
+        except genai_errors.APIError as error:
+            if getattr(error, "code", None) not in _RETRYABLE_STATUS:
+                raise
+            if attempt == attempts - 1:
+                raise GeminiBusyError(
+                    "Gemini is busy right now. Please try again in a moment."
+                ) from error
+            sleep(_RETRY_DELAYS[attempt])
 
 
 def _strip_code_fences(text):

@@ -1,13 +1,11 @@
 """Registration, login and logout routes."""
 
-import sqlite3
-
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 from flask_login import UserMixin, current_user, login_user, logout_user
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from app import login_manager
-from app.database import get_db
+from app.database import IntegrityError, get_db
 
 auth = Blueprint("auth", __name__)
 
@@ -51,13 +49,20 @@ def register():
         email = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
 
+        # Re-render with what the user typed (never the password).
+        form_state = {"username": username, "email": email}
+
         if not username or not email or not password:
             flash("Please fill in all fields.", "error")
-            return render_template("register.html")
+            return render_template("register.html", **form_state)
+
+        if "@" not in email or "." not in email.rsplit("@", 1)[-1]:
+            flash("Please enter a valid email address.", "error")
+            return render_template("register.html", **form_state)
 
         if len(password) < 8:
             flash("Password must contain at least 8 characters.", "error")
-            return render_template("register.html")
+            return render_template("register.html", **form_state)
 
         password_hash = generate_password_hash(password)
 
@@ -69,9 +74,9 @@ def register():
                 (username, email, password_hash),
             )
             conn.commit()
-        except sqlite3.IntegrityError:
+        except IntegrityError:
             flash("That username or email is already registered.", "error")
-            return render_template("register.html")
+            return render_template("register.html", **form_state)
         finally:
             conn.close()
 
@@ -89,6 +94,7 @@ def login():
     if request.method == "POST":
         email = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
+        remember = request.form.get("remember") == "on"
 
         conn = get_db()
         try:
@@ -102,12 +108,25 @@ def login():
 
         if row and check_password_hash(row["password_hash"], password):
             user = User(row["id"], row["username"], row["email"], row["password_hash"])
-            login_user(user)
-            return redirect(url_for("main.home"))
+            login_user(user, remember=remember)
+            return redirect(_safe_next_url() or url_for("main.home"))
 
         flash("Invalid email or password.", "error")
+        return render_template("login.html", email=email, remember=remember)
 
     return render_template("login.html")
+
+
+def _safe_next_url():
+    """Return the ?next= page Flask-Login asked for, if it is on this site.
+
+    Only relative paths are accepted so a crafted link cannot send the
+    user to another website after login (open redirect).
+    """
+    target = request.args.get("next", "")
+    if target.startswith("/") and not target.startswith("//") and "\\" not in target:
+        return target
+    return None
 
 
 @auth.route("/logout", methods=["POST"])

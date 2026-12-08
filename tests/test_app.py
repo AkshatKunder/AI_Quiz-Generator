@@ -539,3 +539,329 @@ def test_init_db_migrates_old_schema_without_losing_history(test_db):
     assert row is not None
     assert row["score"] == 3
     assert row["duration_seconds"] is None
+
+
+# ── Question count, validation and server-side quiz storage ───────────
+
+
+def _make_quiz(count):
+    """Build a quiz of `count` questions whose correct answer is always B."""
+    return [
+        {
+            "question": f"Sample question number {i}?",
+            "options": ["Option A", "Option B", "Option C", "Option D"],
+            "answer": 1,
+            "explanation": f"Explanation for question {i}. " * 4,
+        }
+        for i in range(count)
+    ]
+
+
+@patch("app.routes.generate_quiz")
+def test_generate_passes_selected_question_count(mock_generate_quiz, client):
+    mock_generate_quiz.return_value = _make_quiz(10)
+
+    response = client.post(
+        "/generate",
+        data={"topic": "Docker", "difficulty": "Hard", "question_count": "10"},
+    )
+
+    assert response.status_code == 200
+    mock_generate_quiz.assert_called_once_with("Docker", "Hard", 10)
+    assert response.data.count(b'type="radio"') == 40
+
+
+@pytest.mark.parametrize("raw_count", ["", "7", "abc", "1000", "-5"])
+@patch("app.routes.generate_quiz")
+def test_generate_falls_back_to_default_count(mock_generate_quiz, client, raw_count):
+    mock_generate_quiz.return_value = SAMPLE_QUIZ
+
+    client.post(
+        "/generate",
+        data={"topic": "Git", "difficulty": "Easy", "question_count": raw_count},
+    )
+
+    mock_generate_quiz.assert_called_once_with("Git", "Easy", 5)
+
+
+@patch("app.routes.generate_quiz")
+def test_generate_rejects_unknown_difficulty(mock_generate_quiz, client):
+    response = client.post(
+        "/generate",
+        data={"topic": "Git", "difficulty": "Impossible"},
+    )
+
+    assert response.status_code == 400
+    assert b"Please choose Easy, Medium or Hard" in response.data
+    mock_generate_quiz.assert_not_called()
+
+
+@patch("app.routes.generate_quiz")
+def test_generate_rejects_overlong_topic(mock_generate_quiz, client):
+    response = client.post(
+        "/generate",
+        data={"topic": "x" * 121, "difficulty": "Easy"},
+    )
+
+    assert response.status_code == 400
+    assert b"120 characters or fewer" in response.data
+    mock_generate_quiz.assert_not_called()
+
+
+@patch("app.routes.generate_quiz")
+def test_large_quiz_survives_round_trip(mock_generate_quiz, client):
+    """A 15-question quiz is too big for a cookie, so it is stored server-side."""
+    mock_generate_quiz.return_value = _make_quiz(15)
+    client.post(
+        "/generate",
+        data={"topic": "Kubernetes", "difficulty": "Medium", "question_count": "15"},
+    )
+
+    response = client.post(
+        "/result",
+        data={f"question_{i}": "1" for i in range(15)},
+    )
+
+    assert response.status_code == 200
+    assert b"Score: 15 / 15" in response.data
+
+
+@patch("app.routes.generate_quiz")
+def test_quiz_cannot_be_scored_twice(mock_generate_quiz, client):
+    mock_generate_quiz.return_value = SAMPLE_QUIZ
+    client.post("/generate", data={"topic": "Once Only", "difficulty": "Easy"})
+
+    first = client.post("/result", data={"question_0": "2"})
+    second = client.post("/result", data={"question_0": "2"})
+
+    assert first.status_code == 200
+    assert second.status_code == 302
+
+    conn = database.get_db()
+    count = conn.execute(
+        "SELECT COUNT(*) FROM quiz_attempts WHERE topic = ?", ("Once Only",)
+    ).fetchone()[0]
+    conn.close()
+    assert count == 1
+
+
+@patch("app.routes.generate_quiz")
+def test_duplicate_option_text_is_not_marked_correct(mock_generate_quiz, client):
+    """Correctness is decided by answer index, not by comparing option text."""
+    quiz = [
+        {
+            "question": "Which is right?",
+            "options": ["Same", "Same", "Other", "Another"],
+            "answer": 1,
+            "explanation": "The second option is the right one.",
+        }
+    ]
+    mock_generate_quiz.return_value = quiz
+    client.post("/generate", data={"topic": "Dupes", "difficulty": "Easy"})
+
+    response = client.post("/result", data={"question_0": "0"})
+
+    assert b"Score: 0 / 1" in response.data
+    assert b'class="question-result is-incorrect"' in response.data
+
+
+@patch("app.routes.generate_quiz")
+def test_out_of_range_answer_is_treated_as_unanswered(mock_generate_quiz, client):
+    mock_generate_quiz.return_value = SAMPLE_QUIZ
+    client.post("/generate", data={"topic": "Range", "difficulty": "Easy"})
+
+    response = client.post("/result", data={"question_0": "-1", "question_1": "9"})
+
+    assert b"Score: 0 / 5" in response.data
+    assert b"No answer selected" in response.data
+
+
+def test_home_prefills_form_from_query_string(client):
+    response = client.get("/?topic=CI%2FCD+Pipelines&difficulty=hard&count=15")
+
+    html = response.data.decode("utf-8")
+    assert 'value="CI/CD Pipelines"' in html
+    assert 'id="diff-hard" value="Hard" checked' in html
+    assert 'id="count-15" value="15" checked' in html
+
+
+@patch("app.routes.generate_quiz")
+def test_dashboard_shows_topic_performance_and_duration(mock_generate_quiz, client):
+    mock_generate_quiz.return_value = SAMPLE_QUIZ
+
+    client.post("/generate", data={"topic": "Terraform", "difficulty": "Medium"})
+    client.post(
+        "/result",
+        data={"question_0": "2", "question_1": "1", "duration_seconds": "125"},
+    )
+
+    response = client.get("/dashboard")
+    html = response.data.decode("utf-8")
+
+    assert "Topic performance" in html
+    assert "Recent scores" in html
+    assert "02:05" in html
+    assert "40.0%" in html
+    assert "/?topic=Terraform&amp;difficulty=Medium&amp;count=5" in html
+
+
+# ── Login / register page behaviour ───────────────────────────────────
+
+
+def _register(client, username="bob", email="bob@example.com", password="Password123"):
+    return client.post(
+        "/register",
+        data={"username": username, "email": email, "password": password},
+    )
+
+
+def test_failed_login_keeps_email_but_not_password(anonymous_client):
+    _register(anonymous_client)
+
+    response = anonymous_client.post(
+        "/login",
+        data={"email": "bob@example.com", "password": "WrongPassword"},
+    )
+
+    html = response.data.decode("utf-8")
+    assert 'value="bob@example.com"' in html
+    assert "WrongPassword" not in html
+
+
+def test_remember_me_sets_persistent_cookie(anonymous_client):
+    _register(anonymous_client)
+
+    response = anonymous_client.post(
+        "/login",
+        data={"email": "bob@example.com", "password": "Password123", "remember": "on"},
+    )
+
+    cookies = response.headers.getlist("Set-Cookie")
+    assert any(c.startswith("remember_token=") for c in cookies)
+
+
+def test_login_without_remember_me_sets_no_persistent_cookie(anonymous_client):
+    _register(anonymous_client)
+
+    response = anonymous_client.post(
+        "/login",
+        data={"email": "bob@example.com", "password": "Password123"},
+    )
+
+    cookies = response.headers.getlist("Set-Cookie")
+    assert not any(c.startswith("remember_token=") for c in cookies)
+
+
+def test_login_returns_to_requested_page(anonymous_client):
+    _register(anonymous_client)
+
+    response = anonymous_client.post(
+        "/login?next=/dashboard",
+        data={"email": "bob@example.com", "password": "Password123"},
+    )
+
+    assert response.status_code == 302
+    assert response.location.endswith("/dashboard")
+
+
+@pytest.mark.parametrize(
+    "next_url", ["https://evil.example/", "//evil.example/", r"/\evil.example"]
+)
+def test_login_ignores_external_next_url(anonymous_client, next_url):
+    _register(anonymous_client)
+
+    response = anonymous_client.post(
+        "/login",
+        query_string={"next": next_url},
+        data={"email": "bob@example.com", "password": "Password123"},
+    )
+
+    assert response.status_code == 302
+    assert "evil.example" not in response.location
+
+
+def test_register_keeps_typed_values_on_error(anonymous_client):
+    response = _register(anonymous_client, username="carol", email="carol@example.com", password="short")
+
+    html = response.data.decode("utf-8")
+    assert "at least 8 characters" in html
+    assert 'value="carol"' in html
+    assert 'value="carol@example.com"' in html
+
+
+def test_register_rejects_invalid_email(anonymous_client):
+    response = _register(anonymous_client, email="not-an-email")
+
+    assert b"valid email address" in response.data
+
+
+def test_logged_out_navbar_hides_app_links(anonymous_client):
+    html = anonymous_client.get("/login").data.decode("utf-8")
+
+    assert "My Dashboard" not in html
+    assert "Keep me signed in" in html
+
+
+# ── Gemini retry behaviour ────────────────────────────────────────────
+
+from google.genai import errors as genai_errors  # noqa: E402
+
+import app.ai as ai  # noqa: E402
+
+
+class _FakeModels:
+    def __init__(self, outcomes):
+        self.outcomes = list(outcomes)
+        self.calls = 0
+
+    def generate_content(self, **kwargs):
+        self.calls += 1
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+class _FakeClient:
+    def __init__(self, outcomes):
+        self.models = _FakeModels(outcomes)
+
+
+def _busy():
+    return genai_errors.ServerError(503, {"error": {"code": 503, "message": "busy"}})
+
+
+def test_gemini_busy_is_retried_then_succeeds(monkeypatch):
+    client = _FakeClient([_busy(), "ok-response"])
+    monkeypatch.setattr(ai, "_get_client", lambda: client)
+
+    result = ai._generate_with_retry("prompt", sleep=lambda s: None)
+
+    assert result == "ok-response"
+    assert client.models.calls == 2
+
+
+def test_gemini_busy_after_all_retries_raises_busy_error(monkeypatch):
+    client = _FakeClient([_busy(), _busy(), _busy()])
+    monkeypatch.setattr(ai, "_get_client", lambda: client)
+
+    with pytest.raises(ai.GeminiBusyError):
+        ai._generate_with_retry("prompt", sleep=lambda s: None)
+    assert client.models.calls == 3
+
+
+def test_gemini_auth_error_is_not_retried(monkeypatch):
+    client = _FakeClient([genai_errors.ClientError(403, {"error": {"code": 403, "message": "bad key"}})])
+    monkeypatch.setattr(ai, "_get_client", lambda: client)
+
+    with pytest.raises(genai_errors.ClientError):
+        ai._generate_with_retry("prompt", sleep=lambda s: None)
+    assert client.models.calls == 1
+
+
+@patch("app.routes.generate_quiz", side_effect=ai.GeminiBusyError("busy"))
+def test_generate_shows_friendly_message_when_gemini_busy(mock_generate_quiz, client):
+    response = client.post("/generate", data={"topic": "Git", "difficulty": "Easy"})
+
+    assert response.status_code == 503
+    assert b"Gemini is very busy right now" in response.data
